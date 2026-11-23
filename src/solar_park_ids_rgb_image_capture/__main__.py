@@ -29,12 +29,12 @@ CAMERA_BRIGHTNESS_MIN = 15
 CAMERA_BRIGHTNESS_MAX = 240
 CAMERA_SATURATED_FRACTION_MAX = 0.15
 # Minimum change to trigger dynamic image storage.
-CAMERA_IMAGE_DIFF_THRESHOLD = 0.01
+CAMERA_IMAGE_DIFF_THRESHOLD = 0.3
 
 # Minimum time between stored images.
 CAMERA_CAPTURE_INTERVAL_SEC_MIN = 30 * 60
 # Maximum time between stored images.
-CAMERA_CAPTURE_INTERVAL_SEC_MAX = 40 * 60
+CAMERA_CAPTURE_INTERVAL_SEC_MAX = 60 * 60
 
 # Time between iterations of the main loop.
 MAIN_LOOP_SLEEP_SEC = 10
@@ -124,11 +124,7 @@ def should_skip_image(
     log_data(
         logging.DEBUG,
         CAMERA_ID,
-        {
-            "event": "capture_validation",
-            "property": "too_saturated",
-            "value": too_saturated,
-        },
+        {"event": "capture_validation", "property": "too_saturated", "value": too_saturated},
     )
 
     if too_bright or too_saturated:
@@ -137,7 +133,15 @@ def should_skip_image(
     if relative_change is None:
         return False
 
-    return relative_change >= config.relative_change_threshold
+    not_enough_change = relative_change < config.relative_change_threshold
+
+    log_data(
+        logging.DEBUG,
+        CAMERA_ID,
+        {"event": "capture_validation", "property": "not_enough_change", "value": not_enough_change},
+    )
+
+    return not_enough_change
 
 
 def buffer_to_rgb_image(
@@ -323,9 +327,10 @@ def main():
                 logging.INFO,
                 CAMERA_ID,
                 {
-                    "event": "image_rejected_exposure",
+                    "event": "image_skipped",
                     "mean_intensity": round(mean_intensity, 2),
                     "saturated_fraction": round(saturated_fraction, 4),
+                    "relative_change": round(relative_change, 4) if relative_change is not None else None,
                 },
             )
             continue
@@ -334,7 +339,11 @@ def main():
         with tempfile.NamedTemporaryFile(suffix=".jpg") as f:
             try:
                 ipl.ImageWriter.Write(f.name, image_rgb)
-            except Exception as e:
+            except (
+                ipl.IOException,
+                ipl.InvalidArgumentException,
+                ipl.Exception,
+            ) as e:
                 log_data(
                     logging.ERROR,
                     CAMERA_ID,
@@ -361,6 +370,7 @@ def main():
                 "event": "image_stored",
                 "mean_intensity": round(mean_intensity, 2),
                 "saturated_fraction": round(saturated_fraction, 4),
+                "relative_change": round(relative_change, 4) if relative_change is not None else None,
             },
         )
 
